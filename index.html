@@ -7,7 +7,7 @@
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#87ceeb;font-family:sans-serif}
 #hud{position:fixed;left:15px;top:10px;color:#fff;font-size:22px;line-height:1.5;text-shadow:0 1px 3px #000;white-space:pre}
-#help{position:fixed;right:15px;bottom:10px;color:#fff;font-size:14px;line-height:1.6;text-shadow:0 1px 3px #000;text-align:right}
+#help{position:fixed;right:15px;bottom:10px;color:#fff;font-size:14px;line-height:1.6;text-shadow:0 1px 3px #000;text-align:right;pointer-events:none}
 </style>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
@@ -15,7 +15,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#87ceeb;font-family:sa
 </head>
 <body>
 <div id="hud"></div>
-<div id="help">W/S: speed &nbsp; A/D: turn &nbsp; Up/Down: climb/dive<br>Left Shift: nitro &nbsp; 1/2/3: choose plane</div>
+<div id="help">W/S: speed &nbsp; A/D or Mouse: turn &nbsp; Up/Down or Mouse: climb/dive<br>Left Shift: nitro &nbsp; C: camera &nbsp; M: mouse on/off &nbsp; 1/2/3: choose plane &nbsp; Esc: pause</div>
 <script type="module">
 import * as THREE from 'three';
 
@@ -52,10 +52,11 @@ const plane = {
   currentSpeed: 0, maxSpeed: 30, acceleration: 10, turnSpeed: 60,
   pitchSpeed: 40, maxPitch: 45, maxBank: 35, bankSmooth: 5,
   nitroAmount: 100, maxNitro: 100, nitroDrain: 30, nitroRecharge: 10, nitroMultiplier: 1.6,
-  isNitroActive: false,
+  isNitroActive: false, nitroLocked: false,
+  boostTime: 0,             // seconds of speed boost left (set by boost rings in race.js)
   canControl: false,        // false during intro / countdown. Youssef sets true after countdown.
   showDebugText: true,      // Youssef turns this off when real HUD is ready
-  yaw: 0, pitch: 0, roll: 0, hitCooldown: 0, name: 'Balanced',
+  yaw: 0, pitch: 0, roll: 0, hitCooldown: 0, hits: 0, name: 'Balanced',
 };
 const bodyMat = new THREE.MeshLambertMaterial({ color: 0x3498db });
 const dark = new THREE.MeshLambertMaterial({ color: 0x333333 });
@@ -66,18 +67,33 @@ const wings = new THREE.Mesh(new THREE.BoxGeometry(5, 0.1, 1.1), bodyMat); wings
 const tail = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.1, 0.6), bodyMat); tail.position.z = 1.3;
 const fin = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.8, 0.6), dark); fin.position.set(0, 0.4, 1.3);
 plane.mesh.add(fus, nose, wings, tail, fin);
+
+/* ---- Propeller (spins faster with speed) ---- */
+const prop = new THREE.Group(); prop.position.z = -2.6;
+const bladeMat = new THREE.MeshLambertMaterial({ color: 0x222222 });
+const blade1 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.4, 0.05), bladeMat);
+const blade2 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.4, 0.05), bladeMat); blade2.rotation.z = Math.PI / 2;
+const propDisc = new THREE.Mesh(new THREE.CircleGeometry(1.2, 24),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false }));
+prop.add(blade1, blade2, propDisc);
+plane.mesh.add(prop);
+
 plane.mesh.position.set(0, 20, 0);
 plane.mesh.rotation.order = 'YXZ';
 scene.add(plane.mesh);
 
+let currentPlaneId = 2, customColor = null;
 function selectPlane(id) {
   const s = PLANES[id]; if (!s) return;
+  currentPlaneId = +id;
   plane.maxSpeed = s.speed; plane.acceleration = s.acceleration; plane.turnSpeed = s.handling;
-  plane.name = s.name; bodyMat.color.setHex(s.color);
+  plane.name = s.name; bodyMat.color.setHex(customColor ?? s.color);
 }
+// hex = custom color, or null to go back to the plane's default color
+function setColor(hex) { customColor = hex; selectPlane(currentPlaneId); }
 selectPlane(2);
 
-/* ================= NITRO FLAME (particles) ================= */
+/* ================= NITRO / BOOST FLAME (particles) ================= */
 const flameGeo = new THREE.SphereGeometry(0.18, 6, 6);
 const flames = [];
 for (let i = 0; i < 50; i++) {
@@ -86,7 +102,7 @@ for (let i = 0; i < 50; i++) {
 }
 let flameIdx = 0;
 function updateFlames(dt) {
-  if (plane.isNitroActive) {
+  if (plane.isNitroActive || plane.boostTime > 0) {
     for (let n = 0; n < 2; n++) {
       const f = flames[flameIdx++ % flames.length];
       const back = new THREE.Vector3(0, 0, 1.8).applyMatrix4(plane.mesh.matrixWorld);
@@ -104,6 +120,36 @@ function updateFlames(dt) {
   }
 }
 
+/* ================= SMOKE TRAIL (light gray puffs behind the plane) ================= */
+const smokeGeo = new THREE.SphereGeometry(0.3, 6, 6);
+const smoke = [];
+for (let i = 0; i < 60; i++) {
+  const m = new THREE.Mesh(smokeGeo, new THREE.MeshBasicMaterial({ color: 0xd8d8d8, transparent: true, opacity: 0, depthWrite: false }));
+  m.visible = false; scene.add(m); smoke.push({ m, life: 0, vel: new THREE.Vector3() });
+}
+let smokeIdx = 0, smokeAcc = 0;
+const SMOKE_LIFE = 1.4;
+function updateSmoke(dt) {
+  if (plane.currentSpeed > 3) {
+    smokeAcc += dt * 30;                                   // ~30 puffs per second
+    while (smokeAcc >= 1) {
+      smokeAcc -= 1;
+      const s = smoke[smokeIdx++ % smoke.length];
+      const back = new THREE.Vector3((Math.random() - .5) * .2, 0, 1.9).applyMatrix4(plane.mesh.matrixWorld);
+      s.m.position.copy(back);
+      s.vel.set((Math.random() - .5) * .8, 0.4 + Math.random() * 0.6, 0);
+      s.life = SMOKE_LIFE; s.m.visible = true;
+    }
+  } else smokeAcc = 0;
+  for (const s of smoke) {
+    if (s.life <= 0) { s.m.visible = false; continue; }
+    s.life -= dt; s.m.position.addScaledVector(s.vel, dt);
+    const k = Math.max(s.life / SMOKE_LIFE, 0);
+    s.m.scale.setScalar(1 + (1 - k) * 4);                  // grows as it fades
+    s.m.material.opacity = k * 0.35;
+  }
+}
+
 /* ================= OBSTACLES (Rahma can place her own) ================= */
 const obstacles = [];
 const obMat = new THREE.MeshLambertMaterial({ color: 0xcc2222 });
@@ -117,44 +163,63 @@ function checkObstacles(dt) {
   if (plane.hitCooldown > 0) return;
   for (const o of obstacles) {
     if (o.position.distanceTo(plane.mesh.position) < 3.8) {
-      plane.currentSpeed *= 0.4; plane.hitCooldown = 1; break;
+      plane.currentSpeed *= 0.4; plane.hitCooldown = 1; plane.hits++; break;
     }
   }
 }
 
-/* ================= INPUT ================= */
+/* ================= INPUT (keyboard + mouse) ================= */
 const keys = new Set();
+// Mouse works like a joystick: distance from the screen center = how hard you steer.
+const mouse = { x: 0, y: 0, enabled: true };
 addEventListener('keydown', e => {
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
   keys.add(e.code);
   if (['Digit1', 'Digit2', 'Digit3'].includes(e.code)) selectPlane(e.code.slice(-1));
+  if (e.code === 'KeyM') { mouse.enabled = !mouse.enabled; mouse.x = mouse.y = 0; }
+  if (e.code === 'KeyC') cam.mode = cam.mode === 'chase' ? 'cockpit' : 'chase';
 });
 addEventListener('keyup', e => keys.delete(e.code));
-addEventListener('blur', () => keys.clear());
+addEventListener('blur', () => { keys.clear(); mouse.x = mouse.y = 0; });
+addEventListener('mousemove', e => {
+  if (!plane.canControl) return;
+  mouse.x = (e.clientX / innerWidth - 0.5) * 2;     // -1 (left) .. 1 (right)
+  mouse.y = (e.clientY / innerHeight - 0.5) * 2;    // -1 (top)  .. 1 (bottom)
+});
 const axis = (pos, neg) => (keys.has(pos) ? 1 : 0) - (keys.has(neg) ? 1 : 0);
+const deadzone = v => Math.abs(v) < 0.12 ? 0 : (v - Math.sign(v) * 0.12) / 0.88;
 const rad = d => d * Math.PI / 180;
 
 /* ================= UPDATE PLANE ================= */
 function updatePlane(dt) {
   const p = plane;
   const ctrl = p.canControl;
-  const wantNitro = ctrl && keys.has('ShiftLeft') && p.nitroAmount > 0;
+  if (!ctrl) mouse.x = mouse.y = 0;
+  if (p.nitroAmount <= 0) p.nitroLocked = true;                 // empty: locked
+  else if (p.nitroAmount >= p.maxNitro) p.nitroLocked = false;  // full: unlocked
+  const wantNitro = ctrl && keys.has('ShiftLeft') && !p.nitroLocked;
   p.isNitroActive = wantNitro;
   p.nitroAmount += (wantNitro ? -p.nitroDrain : p.nitroRecharge) * dt;
   p.nitroAmount = THREE.MathUtils.clamp(p.nitroAmount, 0, p.maxNitro);
 
+  p.boostTime = Math.max(0, p.boostTime - dt);
+  const boosting = p.boostTime > 0;
+  const fast = wantNitro || boosting;
+
   let throttle = ctrl ? axis('KeyW', 'KeyS') : 0;
-  if (wantNitro) throttle = 1;
-  const limit = wantNitro ? p.maxSpeed * p.nitroMultiplier : p.maxSpeed;
-  const accel = wantNitro ? p.acceleration * 3 : p.acceleration;
+  if (fast) throttle = 1;
+  const limit = fast ? p.maxSpeed * p.nitroMultiplier : p.maxSpeed;
+  const accel = fast ? p.acceleration * 3 : p.acceleration;
   p.currentSpeed += throttle * accel * dt;
   if (p.currentSpeed > limit) p.currentSpeed = Math.max(limit, p.currentSpeed - p.acceleration * 2 * dt);
   p.currentSpeed = Math.max(p.currentSpeed, 0);
 
-  const turn = ctrl ? axis('KeyD', 'KeyA') : 0;
+  const mx = mouse.enabled ? deadzone(mouse.x) : 0;
+  const my = mouse.enabled ? deadzone(mouse.y) : 0;
+  const turn = ctrl ? THREE.MathUtils.clamp(axis('KeyD', 'KeyA') + mx, -1, 1) : 0;
   p.yaw -= rad(turn * p.turnSpeed * dt);
 
-  const pitchIn = ctrl ? axis('ArrowUp', 'ArrowDown') : 0;
+  const pitchIn = ctrl ? THREE.MathUtils.clamp(axis('ArrowUp', 'ArrowDown') - my, -1, 1) : 0;
   p.pitch += rad(pitchIn * p.pitchSpeed * dt);
   p.pitch = THREE.MathUtils.clamp(p.pitch, -rad(p.maxPitch), rad(p.maxPitch));
 
@@ -165,13 +230,30 @@ function updatePlane(dt) {
   p.mesh.translateZ(-p.currentSpeed * dt);
   if (p.mesh.position.y < 1.5) p.mesh.position.y = 1.5;   // can't go under the ground
   p.mesh.updateMatrixWorld();
+
+  // propeller spin: faster with speed, the blur disc gets more visible
+  prop.rotation.z += (15 + p.currentSpeed * 0.9) * dt;
+  propDisc.material.opacity = Math.min(0.3, 0.08 + p.currentSpeed / 200);
+
   checkObstacles(dt);
   updateFlames(dt);
+  updateSmoke(dt);
 }
 
-/* ================= MAHMOUD: CAMERA (intro 3s + follow) ================= */
-const cam = { introTime: 3, t: 0, playIntro: true, offset: new THREE.Vector3(0, 4, 10), followSpeed: 5 };
+/* ================= MAHMOUD: CAMERA (intro 3s + chase + cockpit) ================= */
+const cam = { introTime: 3, t: 0, playIntro: true, offset: new THREE.Vector3(0, 4, 10), followSpeed: 5,
+  mode: 'chase',                                   // 'chase' or 'cockpit' (press C)
+  cockpitOffset: new THREE.Vector3(0, 0.55, -0.7) };
 function updateCamera(dt) {
+  // cockpit: the camera sits inside the plane and turns with it (the plane model is hidden)
+  plane.mesh.visible = cam.mode !== 'cockpit';
+  if (cam.mode === 'cockpit') {
+    const pos = plane.mesh.position.clone().add(cam.cockpitOffset.clone().applyQuaternion(plane.mesh.quaternion));
+    camera.position.copy(pos);
+    camera.quaternion.slerp(plane.mesh.quaternion, 1 - Math.exp(-15 * dt));
+    return;
+  }
+
   const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(plane.pitch, plane.yaw, 0, 'YXZ')); // no roll
   const behind = plane.mesh.position.clone().add(cam.offset.clone().applyQuaternion(q));
   if (cam.playIntro && cam.t < cam.introTime) {
@@ -195,16 +277,20 @@ function updateHud() {
     (plane.isNitroActive ? '\nNITRO ON!' : '');
 }
 
+/* ================= SHARED OBJECTS (must exist before the loop starts) ================= */
+window.game = { THREE, scene, camera, plane, cam, obstacles, PLANES, selectPlane, setColor, mouse };
+
 /* ================= LOOP ================= */
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
-  updatePlane(dt); updateCamera(dt); updateHud();
+  if (window.game.update) window.game.update(dt);
+  if (!window.game.paused) { updatePlane(dt); updateCamera(dt); }
+  updateHud();
   renderer.render(scene, camera);
 });
-
-// Shared objects for teammates (open the browser console and type: game.plane)
-window.game = { THREE, scene, camera, plane, cam, obstacles, PLANES, selectPlane };
 </script>
+<script type="module" src="race.js"></script>
+<script type="module" src="environment.js"></script>
 </body>
 </html>
