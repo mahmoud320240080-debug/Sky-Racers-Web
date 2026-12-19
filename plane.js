@@ -17,8 +17,8 @@ export const plane = {
 };
 
 /* ---- Model (placeholder shapes, nose points to -Z) ---- */
-const bodyMat = new THREE.MeshLambertMaterial({ color: 0x3498db });
-const dark = new THREE.MeshLambertMaterial({ color: 0x333333 });
+const bodyMat = new THREE.MeshPhongMaterial({ color: 0x3498db, specular: 0xffffff, shininess: 80 });
+const dark = new THREE.MeshPhongMaterial({ color: 0x333333, specular: 0x888888, shininess: 40 });
 const fus = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.5, 3, 12), bodyMat); fus.rotation.x = Math.PI / 2;
 const nose = new THREE.Mesh(new THREE.ConeGeometry(0.4, 1, 12), dark); nose.rotation.x = -Math.PI / 2; nose.position.z = -2;
 const wings = new THREE.Mesh(new THREE.BoxGeometry(5, 0.1, 1.1), bodyMat); wings.position.z = -0.2;

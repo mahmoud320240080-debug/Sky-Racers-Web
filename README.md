@@ -30,6 +30,7 @@ Complete all laps by passing every checkpoint ring in order. Finish ahead of the
 | Mouse | Steer like a joystick (distance from screen center = steering strength) |
 | M | Mouse steering on / off |
 | Left Shift | Nitro (when it runs out it recharges fully before it can be used again) |
+| C | Switch camera (third-person chase / cockpit) |
 | 1 / 2 / 3 | Choose plane |
 | Enter | Start race (from the menu) |
 | Esc or P | Pause / resume |
@@ -45,14 +46,14 @@ Complete all laps by passing every checkpoint ring in order. Finish ahead of the
 - 3 AI rivals with rubber-banding, boost usage, spinning propellers, smoke trails and name labels
 - Boost zones (orange rings) and tunnels (rows of glowing rings)
 - Minimap, next-checkpoint arrow with distance, speed / lap / place / time HUD
-- Camera: intro fly-around, then smooth third-person follow camera with shake on crashes and boosts
+- Cameras: intro fly-around, smooth third-person follow camera, and a cockpit camera (press C), with shake on crashes and boosts
 - Sound and music generated in code with the Web Audio API (no audio files)
 - Winner screen with confetti and trophy animation
 
 ## Graphics Techniques
 
 - **Lighting:** hemisphere light plus a directional (sun) light; Lambert (diffuse) shading on the planes, obstacles and scenery
-- **Camera:** perspective camera with model / view / projection handled by Three.js; intro camera path, smooth follow camera (exponential smoothing), crash shake
+- **Camera:** perspective camera with model / view / projection handled by Three.js; intro camera path, smooth follow camera (exponential smoothing), cockpit camera, crash shake
 - **Materials:** Lambert, Basic (unlit rings), transparent and additive-blended materials (nitro flame, smoke, boost zone discs), flat-shaded rocks, canvas-generated textures for name labels
 - **Animation / physics-like effects:** acceleration and drag, banking when turning, pitch limits, collision slowdown, nitro particle flame, smoke trails, spinning propellers, drifting clouds, pulsing boost rings
 - **Environment:** sky color, fog, sun, ground, runway, mountains, instanced trees and clouds
@@ -81,13 +82,31 @@ If the page looks outdated after an update, hard refresh with **Ctrl + F5**.
 
 ## Project Structure
 
+All files sit next to `index.html`. `index.html` only holds the page and CSS; the code is split into ES modules.
+
+### Core engine (builds `window.game`)
+
 | File | Purpose |
 |---|---|
-| `index.html` | Scene, renderer, plane physics, input, camera, main loop (exposes `window.game`) |
-| `race.js` | Entry point: race flow and per-frame update |
+| `index.html` | Page, CSS, import map for Three.js, and script loading |
+| `main.js` | Entry point: creates `window.game` and runs the main loop |
+| `scene.js` | Renderer, scene, camera object, lights, ground |
+| `planeData.js` | Stats of the 3 planes |
+| `input.js` | Keyboard and mouse input |
+| `plane.js` | Plane model, propeller, movement, nitro |
+| `particles.js` | Nitro flame and smoke trail of the player's plane |
+| `obstacles.js` | Obstacles and collision |
+| `camera.js` | Intro, chase and cockpit cameras |
+| `debugHud.js` | Temporary debug text (turned off by the race HUD) |
+
+### Race and game logic
+
+| File | Purpose |
+|---|---|
+| `race.js` | Race flow and per-frame update |
 | `config.js` | All constants and settings (track, boost, difficulty, pilots, colors) |
 | `state.js` | Shared game state and saved settings |
-| `track.js` | Checkpoint rings, obstacles, boost zones, tunnels |
+| `track.js` | Checkpoint rings, obstacles placement, boost zones, tunnels |
 | `pilots.js` | Pilot perks and helmet |
 | `ai.js` | AI rivals, trails, labels, race position |
 | `score.js` | Score calculation and best score |
@@ -95,6 +114,11 @@ If the page looks outdated after an update, hard refresh with **Ctrl + F5**.
 | `sound.js` | Web Audio sound effects and music |
 | `ui.js` | Menus, pause, results and exit screens |
 | `hud.js` | HUD, minimap, next-checkpoint arrow |
+
+### Environment
+
+| File | Purpose |
+|---|---|
 | `environment.js` | Sky, ground, mountains, trees, clouds |
 
 ## Tools
@@ -104,7 +128,4 @@ If the page looks outdated after an update, hard refresh with **Ctrl + F5**.
 - Web Audio API
 - Git, GitHub, GitHub Desktop, VS Code
 
-## Notes
 
-The original proposal planned Unity and C#. The project was built with Three.js and JavaScript instead so it runs directly in the browser. Particle effects are written in code, and camera behavior (replacing Cinemachine) is implemented in `index.html`.
-Live demo: https://mahmoud320240080-debug.github.io/Sky-Racers-Web/
