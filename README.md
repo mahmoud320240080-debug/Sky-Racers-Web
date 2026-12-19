@@ -107,3 +107,4 @@ If the page looks outdated after an update, hard refresh with **Ctrl + F5**.
 ## Notes
 
 The original proposal planned Unity and C#. The project was built with Three.js and JavaScript instead so it runs directly in the browser. Particle effects are written in code, and camera behavior (replacing Cinemachine) is implemented in `index.html`.
+Live demo: https://mahmoud320240080-debug.github.io/Sky-Racers-Web/
